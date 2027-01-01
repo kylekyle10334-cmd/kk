@@ -1593,6 +1593,21 @@ local function targetFor(victim)
 	return { position = position, skin = skin, name = victim.DisplayName }
 end
 
+-- an automatic effect remembers its duel; roundOnly ones also close when the round ends
+local function startInDuel(target, duel, roundOnly)
+	start(target)
+	if scene then
+		scene.duel, scene.roundOnly = duel, roundOnly
+	end
+end
+
+local function leftDuel()
+	if scene and scene.duel and duelController and duelController:GetDuel(player) ~= scene.duel then
+		note("stopped: left the duel")
+		stop()
+	end
+end
+
 local function considerStart(maxAge, duel)
 	if not finisher or not wonAt or startedFor == duel then
 		return
@@ -1603,14 +1618,14 @@ local function considerStart(maxAge, duel)
 	local target = finisher.target
 	finisher, wonAt, startedFor = nil, nil, duel
 	say("win", target.name)
-	start(target)
+	startInDuel(target, duel, false)
 end
 
-local function startThrottled(key, target)
+local function startThrottled(key, target, duel)
 	if os.clock() - lastKillStart >= 1 then
 		lastKillStart = os.clock()
 		say(key, target.name)
-		start(target)
+		startInDuel(target, duel, key ~= "wipe")
 	end
 end
 
@@ -1640,12 +1655,12 @@ local function onEnemyDown(duel, dueler)
 		return
 	end
 	if config.trigger == "death" then
-		startThrottled("death", target)
+		startThrottled("death", target, duel)
 		return
 	end
 	task.delay(.15, function()
 		if config.enabled and config.trigger == "wipe" and enemyTeamWiped(duel) then
-			startThrottled("wipe", target)
+			startThrottled("wipe", target, duel)
 		end
 	end)
 end
@@ -1670,7 +1685,7 @@ local function onElimination(victim, eliminator, duel, dueler)
 	end
 	finisher = { target = target, at = os.clock() }
 	if config.trigger == "kill" then
-		startThrottled("kill", target)
+		startThrottled("kill", target, duel)
 	end
 end
 
@@ -1707,7 +1722,14 @@ local function onReplicate(...)
 			end
 			stop()
 		end
-	elseif op == "RoundFinish" and config.trigger == "win" then
+	elseif op == "RoundFinish" then
+		if scene and scene.roundOnly then
+			note("stopped: the round ended")
+			stop()
+		end
+		if config.trigger ~= "win" then
+			return
+		end
 		local team = mine:Get("TeamID")
 		if args[4] ~= team then
 			return
@@ -1858,6 +1880,7 @@ connections[#connections + 1] = ReplicatedStorage.Remotes.Replication.Duel.Repli
 	end
 end)
 connections[#connections + 1] = RunService.Heartbeat:Connect(function()
+	pcall(leftDuel)
 	local ok, err = pcall(track)
 	if not ok then
 		lastError = err

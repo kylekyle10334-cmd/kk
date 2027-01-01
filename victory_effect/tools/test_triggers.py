@@ -76,7 +76,8 @@ end
 local duel = newDuel()
 local player = { PlayerScripts = { Controllers = { DuelController = nil } } }
 player = setmetatable(me, { __index = player })
-me.PlayerScripts = { Controllers = { DuelController = { CurrentObject = duel } } }
+me.PlayerScripts = { Controllers = { DuelController = { CurrentObject = duel, inDuel = true,
+	GetDuel = function(self) if self.inDuel then return self.CurrentObject end return nil end } } }
 '''
 
 tests = r'''
@@ -170,6 +171,23 @@ fresh("wipe", 5); killed("foe", me); now += 3; killed("foe2", me)
 check("an enemy that respawned keeps the team alive", #started == 0)
 fresh("wipe", 5); alive.mate = false; killed("mate", foe); killed("me", foe)
 check("my own team being wiped stays quiet", #started == 0)
+
+local controller = me.PlayerScripts.Controllers.DuelController
+for _, mode in { "kill", "death" } do
+	fresh(mode, 5); killed("foe", me); local n = stopped; roundWon("2")
+	check(mode .. " effect closes when the round ends", stopped == n + 1 and scene == nil)
+end
+fresh("wipe", 5); alive.foe = false; killed("foe2", me); local n = stopped; roundWon("1")
+check("wipe effect stays through the round end", stopped == n and scene ~= nil)
+onReplicate("x", "obj", "c", "d", "RoundStarting")
+check("wipe effect closes at the next round", scene == nil)
+fresh("win", 5); killed("foe", me); state.Scores["1"] = 5; roundWon("1")
+leftDuel()
+check("the winning effect stays while still in the duel", scene ~= nil)
+controller.inDuel = false; leftDuel(); controller.inDuel = true
+check("leaving the duel closes it", scene == nil)
+scene = {}; controller.inDuel = false; leftDuel(); roundWon("1"); controller.inDuel = true
+check("a preview is not closed by these", scene ~= nil)
 
 command("/victory 有人死"); check("/victory 有人死", config.trigger == "death")
 command("/victory wipe"); check("/victory wipe", config.trigger == "wipe")
