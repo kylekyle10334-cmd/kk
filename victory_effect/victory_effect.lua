@@ -1491,18 +1491,22 @@ local TEXT = {
 	en = {
 		kill = "You eliminated %s", win = "Victory! Final elimination: %s", mode = "Mode: Champions %s",
 		trigger = "Trigger: %s", kills = "every elimination", wins = "only the final elimination of a victory",
+		deaths = "any enemy death", wipes = "the enemy team wiped (every round)",
+		death = "Enemy down: %s", wipe = "Enemy team wiped: %s",
 		on = "Enabled", off = "Disabled", preview = "Preview: Champions %s", stopped = "Effect stopped",
 		giant = "Giant player: %s", volume = "Volume: %d%%", noCharacter = "You need a living character to preview",
 		failed = "Could not start the effect: %s",
-		help = "/victory 21|23 · preview [21|23] · kill · win · on · off · stop · giant on|off · volume 0-100 · lang en|zh|auto",
+		help = "/victory 21|23 · preview [21|23] · kill · win · death · wipe · on · off · stop · giant on|off · volume 0-100 · lang en|zh|auto",
 	},
 	zh = {
 		kill = "你擊殺了 %s", win = "勝利！最後一殺：%s", mode = "模式：%s 冠軍",
 		trigger = "觸發方式：%s", kills = "每次擊殺", wins = "僅勝利最後一殺",
+		deaths = "任一敵人死亡", wipes = "敵隊全滅（每回合）",
+		death = "敵人倒下：%s", wipe = "敵隊全滅：%s",
 		on = "已啟用", off = "已停用", preview = "預覽：%s 冠軍", stopped = "已停止特效",
 		giant = "巨人玩家：%s", volume = "音量：%d%%", noCharacter = "需要角色活著才能預覽",
 		failed = "特效啟動失敗：%s",
-		help = "/victory 21|23 · 預覽 [21|23] · 擊殺 · 勝利 · 開 · 關 · 停 · 巨人 開|關 · 音量 0-100 · lang en|zh|auto",
+		help = "/victory 21|23 · 預覽 [21|23] · 擊殺 · 勝利 · 有人死 · 全滅 · 開 · 關 · 停 · 巨人 開|關 · 音量 0-100 · lang en|zh|auto",
 	},
 }
 
@@ -1540,6 +1544,7 @@ local function note(text)
 	end
 end
 
+local recentDead = setmetatable({}, { __mode = "k" }) -- dueler -> when it was eliminated
 local duelController
 local function currentDuel()
 	if duelController == nil then
@@ -1601,9 +1606,57 @@ local function considerStart(maxAge, duel)
 	start(target)
 end
 
-local function onElimination(victim, eliminator)
+local function startThrottled(key, target)
+	if os.clock() - lastKillStart >= 1 then
+		lastKillStart = os.clock()
+		say(key, target.name)
+		start(target)
+	end
+end
+
+local function enemyTeamWiped(duel)
+	local team = duel.LocalDueler and duel.LocalDueler:Get("TeamID")
+	for _, dueler in duel.Duelers do
+		if dueler:Get("TeamID") ~= team then
+			local at = recentDead[dueler]
+			-- the fighter may not be marked dead yet when its elimination arrives
+			if not (at and os.clock() - at < 1) and dueler:IsAlive() then
+				return false
+			end
+		end
+	end
+	return true
+end
+
+-- "death" and "wipe" count enemies only, whoever eliminated them
+local function onEnemyDown(duel, dueler)
+	local team = duel.LocalDueler:Get("TeamID")
+	if dueler:Get("TeamID") == team then
+		return
+	end
+	recentDead[dueler] = os.clock()
+	local target = targetFor(dueler.Player)
+	if not target then
+		return
+	end
+	if config.trigger == "death" then
+		startThrottled("death", target)
+		return
+	end
+	task.delay(.15, function()
+		if config.enabled and config.trigger == "wipe" and enemyTeamWiped(duel) then
+			startThrottled("wipe", target)
+		end
+	end)
+end
+
+local function onElimination(victim, eliminator, duel, dueler)
 	local mine = eliminator == player or eliminator == player.UserId
 	note("elimination " .. tostring(victim) .. " by " .. tostring(eliminator) .. (mine and " (me)" or ""))
+	if config.trigger == "death" or config.trigger == "wipe" then
+		onEnemyDown(duel, dueler)
+		return
+	end
 	if not mine then
 		finisher = nil
 		return
@@ -1617,11 +1670,7 @@ local function onElimination(victim, eliminator)
 	end
 	finisher = { target = target, at = os.clock() }
 	if config.trigger == "kill" then
-		if os.clock() - lastKillStart >= 1 then
-			lastKillStart = os.clock()
-			say("kill", target.name)
-			start(target)
-		end
+		startThrottled("kill", target)
 	end
 end
 
@@ -1645,13 +1694,14 @@ local function onReplicate(...)
 		end
 		for _, dueler in duel.Duelers do
 			if dueler.Data.ObjectID == args[4] then
-				onElimination(dueler.Player, args[6])
+				onElimination(dueler.Player, args[6], duel, dueler)
 				break
 			end
 		end
 	elseif op == "DataValueChanged" then
 		if decode(args[4]) == "Status" and decode(args[5]) == "RoundStarting" then
 			finisher, wonAt = nil, nil
+			table.clear(recentDead)
 			if scene then
 				note("stopped: a new round is starting")
 			end
@@ -1739,8 +1789,10 @@ end
 
 local WORDS = {
 	["預覽"] = "preview", ["擊殺"] = "kill", ["勝利"] = "win", ["開"] = "on", ["關"] = "off",
-	["停"] = "stop", ["巨人"] = "giant", ["音量"] = "volume", ["語言"] = "lang",
+	["有人死"] = "death", ["全滅"] = "wipe", ["停"] = "stop", ["巨人"] = "giant", ["音量"] = "volume", ["語言"] = "lang",
 }
+
+local TRIGGERS = { kill = "kills", win = "wins", death = "deaths", wipe = "wipes" }
 
 local function command(line)
 	local words = {}
@@ -1758,11 +1810,11 @@ local function command(line)
 	elseif verb == "preview" then
 		local mode = (value == "21" or value == "2021") and 21 or (value == "23" or value == "2023") and 23 or config.mode
 		return preview(mode)
-	elseif verb == "kill" or verb == "win" then
+	elseif TRIGGERS[verb] then
 		config.trigger = verb
 		finisher, wonAt = nil, nil
 		saveConfig()
-		return say("trigger", TEXT[language()][verb == "kill" and "kills" or "wins"])
+		return say("trigger", TEXT[language()][TRIGGERS[verb]])
 	elseif verb == "on" or verb == "off" then
 		config.enabled = verb == "on"
 		if not config.enabled then
@@ -1817,6 +1869,26 @@ end)
 
 local api = { Config = config, Command = command, Preview = preview, Stop = stop }
 
+function api.Set(key, value)
+	if key == "mode" and (value == 21 or value == 23) then
+		config.mode = value
+	elseif key == "trigger" and TRIGGERS[value] then
+		config.trigger = value
+		finisher, wonAt = nil, nil
+	elseif key == "enabled" or key == "giant" then
+		config[key] = value == true
+		if not config.enabled then
+			stop()
+		end
+	elseif key == "volume" and type(value) == "number" then
+		config.volume = math.clamp(value, 0, 1)
+	else
+		return false
+	end
+	saveConfig()
+	return true
+end
+
 function api.State()
 	local counts = {}
 	local function count(c)
@@ -1848,4 +1920,6 @@ function api.Destroy()
 end
 
 env.VictoryEffect = api
-command("help")
+if not env.VictoryEffectQuiet then
+	command("help")
+end

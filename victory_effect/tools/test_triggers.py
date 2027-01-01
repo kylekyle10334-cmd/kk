@@ -22,7 +22,7 @@ commands = section("local WORDS = {", 'local chatCommand = Instance.new("TextCha
 prelude = r'''
 local now = 100
 local os = { clock = function() return now end }
-local task = { defer = function(f) f() end }
+local task = { defer = function(f) f() end, delay = function(_, f) f() end }
 local started, stopped, said = {}, 0, {}
 local config = { mode = 23, trigger = "win", giant = true, enabled = true, lang = "en", volume = 1 }
 local scene = nil
@@ -56,13 +56,20 @@ end
 local me = { UserId = 1, DisplayName = "me" }
 local mate = { UserId = 2, DisplayName = "mate" }
 local foe = { UserId = 3, DisplayName = "foe" }
+local foe2 = { UserId = 4, DisplayName = "foe2" }
 local data = { TeamID = "1", DuelerID = "0" }
 local mine = { Get = function(_, k) return data[k] end }
 local state = { Scores = { ["1"] = 0, ["2"] = 0 }, ScoreNeededToWin = 5 }
+local alive = {}
+local function dueler(id, player, team)
+	return { Data = { ObjectID = id }, Player = player,
+		Get = function() return team end, IsAlive = function() return alive[id] ~= false end }
+end
 local function newDuel()
+	table.clear(alive)
 	return {
 		Data = { ObjectID = "obj" }, LocalDueler = mine,
-		Duelers = { { Data = { ObjectID = "me" }, Player = me }, { Data = { ObjectID = "foe" }, Player = foe } },
+		Duelers = { dueler("me", me, "1"), dueler("mate", mate, "1"), dueler("foe", foe, "2"), dueler("foe2", foe2, "2") },
 		Get = function(_, k) return state[k] end,
 	}
 end
@@ -84,7 +91,9 @@ local function fresh(trigger, needed)
 	table.clear(started)
 	duel = newDuel()
 	me.PlayerScripts.Controllers.DuelController.CurrentObject = duel
-	seen[foe] = { position = V3(0, 5, 0), ground = V3(0, 0, 0), skin = {} }
+	for _, other in { foe, foe2, mate } do
+		seen[other] = { position = V3(0, 5, 0), ground = V3(0, 0, 0), skin = {} }
+	end
 	finisher, wonAt, startedFor, lastKillStart = nil, nil, nil, 0
 	now += 100
 end
@@ -139,6 +148,31 @@ check("my new round stops the effect", stopped == before + 1)
 fresh("kill", 5); config.enabled = false; killed("foe", me); config.enabled = true
 check("disabled means nothing starts", #started == 0)
 
+fresh("death", 5); killed("foe", mate)
+check("death mode starts when a teammate eliminates an enemy", #started == 1 and started[1] == "foe")
+now += 2; killed("foe", nil)
+check("death mode also counts a death without a killer", #started == 2)
+now += 2; killed("mate", foe)
+check("death mode ignores a teammate dying", #started == 2)
+now += 2; killed("me", foe)
+check("death mode ignores my own death", #started == 2)
+fresh("death", 5); config.enabled = false; killed("foe", me); config.enabled = true
+check("death mode respects the off switch", #started == 0)
+
+fresh("wipe", 5); killed("foe", me)
+check("wipe mode waits while an enemy is alive", #started == 0)
+alive.foe = false; now += 5; killed("foe2", mate)
+check("wipe mode starts when the last enemy goes down", #started == 1 and started[1] == "foe2")
+check("wipe message", said[#said] == "[Victory Effect] Enemy team wiped: foe2")
+fresh("wipe", 5); killed("foe", me); now += .3; killed("foe2", me)
+check("two enemies at once count as a wipe before they show as dead", #started == 1)
+fresh("wipe", 5); killed("foe", me); now += 3; killed("foe2", me)
+check("an enemy that respawned keeps the team alive", #started == 0)
+fresh("wipe", 5); alive.mate = false; killed("mate", foe); killed("me", foe)
+check("my own team being wiped stays quiet", #started == 0)
+
+command("/victory 有人死"); check("/victory 有人死", config.trigger == "death")
+command("/victory wipe"); check("/victory wipe", config.trigger == "wipe")
 command("/victory 21"); check("/victory 21", config.mode == 21)
 command("/victory 2023"); check("/victory 2023", config.mode == 23)
 command("/victory 擊殺"); check("/victory 擊殺", config.trigger == "kill")
