@@ -1,0 +1,35 @@
+RIVALS 勝利特效（移植自 NeoRaven B2.6.5 的 Victory Effect）
+
+安裝
+  整個 victory_effect 資料夾（victory_effect.lua 和 assets）放進執行器的 workspace。
+  這台電腦已經放好在 C:\Lynx\Workspace\victory_effect。
+
+執行
+  loadstring(readfile("victory_effect/victory_effect.lua"))()
+
+聊天指令（/vfx 也可以）
+  /victory 預覽            預覽目前的模式
+  /victory 預覽 21         預覽 2021 冠軍
+  /victory 預覽 23         預覽 2023 冠軍
+  /victory 21 或 23        切換模式
+  /victory 擊殺            每次擊殺都觸發
+  /victory 勝利            只有整場勝利的最後一殺觸發（預設）
+  /victory 開 / 關 / 停
+  /victory 巨人 開 / 關    第二幕天上的巨人
+  /victory 音量 0-100
+  /victory lang en / zh / auto
+
+不想經過聊天框（別人一定看不到）
+  getgenv().VictoryEffect.Command("預覽 21")
+
+玩法
+  2023：走到地板的獎盃徽記上，進入第二段（金色天空、聚光燈、換音樂），走出去會回到第一段。
+  2021：走到黑球正下方，約 1 秒後變成紅色蝕日天空。
+
+注意
+  - 聊天指令只建立在你的客戶端。有沒有可能被別人看到還沒確認：
+    打一次 /victory help，如果你自己的聊天視窗沒有出現這句話，通常就是沒送出去。
+  - 自動觸發（擊殺／勝利）只用模擬封包測過，還沒在真的對戰裡跑過。
+  - 「擊殺」模式會在交戰中蓋住視野；新回合開始時會自動結束。
+  - 原始碼是 GPL-3.0（見 LICENSE），要分享的話要附原始碼和授權。
+    五個音效來自原作，原作沒有寫出處，公開散布前自己斟酌。
